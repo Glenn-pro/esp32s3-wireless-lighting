@@ -12,6 +12,7 @@ a, b, c = [root / "firmware" / board / "main"
            for board in ("A_Lamp_Keys", "B_Sensor_Keys", "C_Gateway")]
 assert (a / "demo_policy.h").read_bytes() == (b / "demo_policy.h").read_bytes()
 suites = [
+    ([c], [root / "tests/test_deadlines.c", c / "gateway.c"]),
     ([a], [a.parent / "tests/test.c", a / "lamp.c", a / "selftest.c"]),
     ([b], [b.parent / "tests/test.c", b / "sense.c"]),
     ([c], [c.parent / "tests/test.c", c / "gateway.c", c / "selftest.c"]),

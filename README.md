@@ -1,53 +1,85 @@
-# ESP32-S3 三板通訊測試
+# ESP32-S3 Wireless Lighting & Fault Detection
 
-如果在電腦上按下開燈，桌上的 LED 亮了，GUI 卻顯示逾時。這時候該查控制板、感測器，還是回傳的那一段？
+Three ESP32-S3 boards control a light over Wi-Fi and check whether it actually turned on. A Python console shows which step failed when the LED, the sensor and the gateway disagree.
 
-這是我嵌入式設計課的專題。我用三塊 ESP32-S3 做了一套照明系統，刻意讓其中一塊板子少回一個封包，測試能不能從紀錄找出通訊停在哪一步。
+**[Watch all six demos](https://www.youtube.com/watch?v=4b6NON8ZEXY)** · [繁體中文](README.zh-TW.md) · [Wiring diagram](docs/wiring.pdf) · [Run the tests](#run-the-tests)
 
-![實驗桌上的三塊 ESP32-S3、LCD、LED 和電腦控制台](docs/bench.jpg)
+[![ESP32-S3 test bench with the LED, light sensor, SPI display and Python console](docs/bench.jpg)](https://www.youtube.com/watch?v=4b6NON8ZEXY)
 
-我實際接了 LED、光敏電阻和 LCD，在 VS Code 用 ESP-IDF v6.1.1 分別編譯、燒錄三塊板子的韌體。測試時，我用 Python GUI 開關燈，再從 ESP-IDF Monitor 找出同一筆命令，比對每塊板子做了什麼。
+## One command, three observations
 
-[編譯與燒錄紀錄](docs/BENCH.md) · [硬體接線圖](docs/wiring.pdf) · [Python GUI](gui/lighting_gui.py) · [六段實測影片與操作方法](docs/DEMOS.md)
+A successful GPIO call only tells us that the output was set. In this project, a separate board measures the light. Each command carries an ID so the operator can compare the three serial logs.
 
-## 第 319 筆開燈指令
+```mermaid
+sequenceDiagram
+    participant PC as Python GUI
+    participant C as Gateway C
+    participant A as LED A
+    participant B as Sensor B
+    PC->>C: REQ over UART
+    C->>B: PREP
+    B-->>C: READY
+    C->>A: SET
+    A-->>C: DONE
+    C->>B: VERIFY
+    B-->>C: RESULT with ADC reading
+    C-->>PC: STATE
+    C-->>B: STATE
+```
 
-電腦透過 USB UART 把命令交給 C 板。C 板架設 Wi-Fi，透過 UDP 請 A 板開燈，再請 B 板量光。這次我按住 B 板的 BOOT，讓它量完光後跳過回傳。
+| Component | Implementation | Source |
+| --- | --- | --- |
+| Gateway C | Wi-Fi SoftAP, UDP, heartbeats, deadlines and one retry per request stage | [State machine](firmware/C_Gateway/main/gateway.c) |
+| LED A | GPIO18 output, command validation and duplicate suppression within a session | [Command handler](firmware/A_Lamp_Keys/main/lamp.c) |
+| Sensor B | Ten 12-bit ADC readings per measurement, threshold comparison and ILI9341 display over SPI | [Sampling tasks](firmware/B_Sensor_Keys/main/main.c) · [Sensor logic](firmware/B_Sensor_Keys/main/sense.c) |
+| PC | Tkinter and pySerial for UART control, optional monitoring of A and B, and CSV logs | [Console](gui/lighting_gui.py) · [Protocol](gui/protocol.py) |
 
-![GUI 的第 319 筆命令顯示 B 回覆逾時](docs/gui-319.png)
+## What happens when an acknowledgement goes missing?
 
-我先看 A 板。`GPIO18=ON` 表示程式已經把輸出設為開，下一行 `TX DONE` 是 A 送出的執行確認。
-
-![A 板送出第 319 筆 DONE](docs/a-319.png)
-
-接著看 B 板。同一筆 `319` 的 ADC 是 **1669**，高於當時的門檻 **1470**，所以 B 確實量到了光。關鍵在 `DROP RESULT` 這一行，B 的程式把這筆回覆擋下來了。
-
-![B 板的第 319 筆紀錄顯示 DROP RESULT 和本地量測值 1669](docs/b-319.png)
-
-C 等了 2.198 秒，最後顯示 `RESULT_TIMEOUT`。**只看 GUI，能知道 C 少收到哪個回覆。再看 B 板的紀錄，才知道這次是 B 沒有送出。**
-
-## 重傳時，會不會操作兩次？
-
-第 334 筆我改成按住 A 板的 BOOT 再關燈，讓 A 只略過第一次 `DONE`。C 重送同一筆命令。光看 LED 看不出關燈動作做了幾次，所以我比對了 GPIO 的累計寫入次數。
+In **[Demo 06](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-06.mp4)**, board A switches the LED off and deliberately skips the first `DONE`. The gateway sends the same `SET` again. A recognizes the session, command ID and target, then resends the acknowledgement. The GPIO write counter stays at **139**.
 
 ```text
-[A] APPLY last_id=334 GPIO18=OFF writes=139 rx_ms=7308367
+[A] APPLY  last_id=334 GPIO18=OFF writes=139 rx_ms=7308367
 [A] RESEND last_id=334 GPIO18=OFF writes=139 rx_ms=7309377
 ```
 
-兩次都是 `139`。A 收到重複命令後只補送確認，沒有再寫一次 GPIO。[查看當時的 Monitor 畫面](docs/a-334.png) · [查看 A 板的判斷程式](firmware/A_Lamp_Keys/main/lamp.c)
+[Original monitor capture](docs/a-334.png) · [Retry and timeout tests](tests/test_deadlines.c)
 
-## 六個實驗
+In **[Demo 05](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-05.mp4)**, the light was on and the sensor read **1669**. Board B suppressed its measurement reply. The gateway reported `RESULT_TIMEOUT` after 2198 ms and kept the ADC field empty. The sensor log explains the missing value.
 
-影片放在 [Releases 的 v1.0.0](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/tag/v1.0.0)。下表的連結提供 MP4 下載。
+[![The LED is on, but the gateway times out on command 319](docs/demo-05.jpg)](https://www.youtube.com/watch?v=4b6NON8ZEXY)
 
-| 影片 | 我做的操作 | 觀察結果 |
-|---|---|---|
-| [Demo 01](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-01.mp4) | 正常開燈再關燈 | ADC 從 1685 降到 1453，兩次都符合預期 |
-| [Demo 02](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-02.mp4) | 遮住感測器再開燈 | B 回報暗，C 收到結果，判定 `MISMATCH` |
-| [Demo 03](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-03.mp4) | 按住 B 的 BOOT，再關燈 | 少了 `READY`，C 沒送關燈指令，燈保持亮著 |
-| [Demo 04](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-04.mp4) | 按住 A 的 BOOT，再開燈 | 少了 `DONE`，燈亮了，C 仍等不到執行確認 |
-| [Demo 05](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-05.mp4) | 按住 B 的 BOOT，再開燈 | 少了 `RESULT`，B 有量測值，C 沒收到 |
-| [Demo 06](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-06.mp4) | 按住 A 的 BOOT，再關燈 | 第一次 `DONE` 沒送，C 重傳後成功，GPIO 只寫一次 |
+[Gateway screen](docs/gui-319.png) · [LED log](docs/a-319.png) · [Sensor log](docs/b-319.png)
 
-[安裝與燒錄](docs/SETUP.md) · [通訊協定](docs/PROTOCOL.md) · [A 光源](firmware/A_Lamp_Keys) · [B 感測器](firmware/B_Sensor_Keys) · [C 閘道器](firmware/C_Gateway)
+## Six hardware experiments
+
+| Video (MP4) | Test condition | Recorded outcome |
+| --- | --- | --- |
+| [01](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-01.mp4) | Normal on / off | ADC 1685 and 1453, both `OK` |
+| [02](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-02.mp4) | Cover the sensor and turn on the LED | A valid reading of 1341 gives `MISMATCH` |
+| [03](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-03.mp4) | Withhold `READY` | `READY_TIMEOUT`, no `SET` sent |
+| [04](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-04.mp4) | Withhold both `DONE` replies | LED on, `DONE_TIMEOUT` |
+| [05](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-05.mp4) | Withhold `RESULT` | Local reading available, gateway value unknown |
+| [06](https://github.com/Hungbao1121/esp32s3-lighting-lab/releases/download/v1.0.0/demo-06.mp4) | Withhold only the first `DONE` | Retry succeeds with one GPIO write |
+
+[Eight recorded commands](data/commands.csv) · [Bench notes and calibration](docs/BENCH.md) · [Demo procedure](docs/DEMOS.md)
+
+The BOOT buttons trigger deliberate application-level reply suppression. These experiments do not estimate radio packet loss. Elapsed times cover an entire GUI command.
+
+## Run the tests
+
+Use Python 3.10+ with Tkinter and a native GCC toolchain with C17 support. The tests run offline without boards or network credentials.
+
+```sh
+python tools/test_host.py
+```
+
+This runs the Python protocol and status tests, C tests for the three nodes, a 15-command integration sequence and nine deadline checks. [See how the tests work](docs/TESTING.md).
+
+## Run on hardware
+
+Use three ESP32-S3 boards, an LED, a photoresistor divider and an optional SPI display. The lab used ESP-IDF v6.1.1 and FreeRTOS. Follow the [Windows setup guide](docs/SETUP.md) to generate shared local settings, build and flash all three boards, then start the GUI. Keep the generated Wi-Fi configuration private.
+
+## Project background
+
+I built and tested the three-board system as part of a team project for Embedded Systems Design at National Central University, Taiwan. This edition uses the [shared project source](https://github.com/Hungbao1121/esp32s3-lighting-lab/tree/d6e79639714bd8c4ef2aa71bfe0ae9afaf92a71f) and adds bilingual documentation, recorded command data and repeatable boundary tests. The videos show the original hardware demonstration. The published source generates local Wi-Fi settings for a fresh checkout.

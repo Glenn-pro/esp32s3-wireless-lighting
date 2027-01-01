@@ -33,3 +33,6 @@ Thumbs.db
 *.mp4
 *.mkv
 *.avi
+
+# Small, reviewed measurements from the six bench demonstrations
+!data/commands.csv

@@ -1,6 +1,6 @@
 # 六項通訊實驗
 
-[首頁](../README.md) · [接線與安裝](SETUP.md) · [封包流程](PROTOCOL.md)
+[影片合輯](https://www.youtube.com/watch?v=4b6NON8ZEXY) · [中文首頁](../README.zh-TW.md) · [八筆實測](../data/commands.csv) · [接線與安裝](SETUP.md) · [封包流程](PROTOCOL.md)
 
 先啟動 C 控制與 A、B 旁聽，讓 LED 對準光敏電阻。每次先確認三板上線、按鍵已放開、GUI 可送命令。第 3 到 6 項在板子正常運行時按住指定 BOOT 約半秒，再從 GUI 送出一筆命令，等最終結果出現才放開。開機或 RESET 時請放開 BOOT。下一筆先確認按鍵已恢復。
 

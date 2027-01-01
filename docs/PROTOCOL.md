@@ -34,4 +34,4 @@ A、B 將 BOOT 接腳 GPIO0 作為上拉輸入，讀到持續低電位至少 100
 
 ## 不接板子的測試
 
-從根目錄執行 `python tools/test_host.py`。它會先跑 GUI 協定與旁聽測試，再用原生 GCC 編譯三份單板測試與[模擬通訊測試](../tests/test.c)。測試替代 GPIO 與 ADC 並模擬時間經過，不需要 Wi-Fi 密碼。最後應印出 `All host logic tests passed.`。若只有 Python，可單跑 `python -m unittest discover -s gui -p "test_*.py"`。
+從根目錄執行 `python tools/test_host.py`，依序執行 Python 測試與五份 C 測試。包含三板控制器、模擬通訊及九個逾時邊界案例。詳見[測試環境與預期結果](TESTING.md)。若只有 Python 與 Tkinter，可單獨執行 `python -m unittest discover -s gui -p "test_*.py"`。
