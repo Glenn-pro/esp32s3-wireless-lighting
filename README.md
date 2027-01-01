@@ -74,11 +74,16 @@ Use Python 3.10+ with Tkinter and a native GCC toolchain with C17 support. The t
 python tools/test_host.py
 ```
 
-This runs the Python protocol and status tests, C tests for the three nodes, a 15-command integration sequence and nine deadline checks. [See how the tests work](docs/TESTING.md).
+The tests cover the three controllers, 15 simulated commands and nine deadline checks. The Python suite also reconstructs the final gateway messages from the [eight bench records](data/commands.csv) and checks how the console handles a sensor disconnect. [See how the tests work](docs/TESTING.md).
 
 ## Run on hardware
 
-Use three ESP32-S3 boards, an LED, a photoresistor divider and an optional SPI display. The lab used ESP-IDF v6.1.1 and FreeRTOS. Follow the [Windows setup guide](docs/SETUP.md) to generate shared local settings, build and flash all three boards, then start the GUI. Keep the generated Wi-Fi configuration private.
+The lab used three ESP32-S3 boards with ESP-IDF v6.1.1 and FreeRTOS. See the [wiring diagram](docs/wiring.pdf) and [Windows setup guide in Chinese](docs/SETUP.md) for the pinout and PowerShell commands.
+
+1. Connect the LED to A and the photoresistor divider to B. If you omit the SPI display, set `USE_ILI9341` to `0` in [settings.h](firmware/B_Sensor_Keys/main/settings.h).
+2. From the repository root, run `python tools/configure.py` once. Keep the three matching Wi-Fi headers private. Use the same settings for all three boards.
+3. In an ESP-IDF shell, enter each project under [firmware](firmware), starting with C. Run `idf.py set-target esp32s3` on first setup, then `idf.py build` and `idf.py -p PORT flash`. Replace `PORT` with that board's serial port.
+4. In a separate Python environment at the repository root, run `python -m pip install -r gui/requirements.txt` and `python gui/lighting_gui.py`. Close other serial monitors using the same ports. Select C, click **連線** (Connect) and wait for A and B to come online. Try **開燈** (On) and **關燈** (Off) before the fault tests.
 
 ## Project background
 

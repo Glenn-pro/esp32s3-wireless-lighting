@@ -21,9 +21,30 @@ class Witness:
         self.cid=cid
         self.adc=self.threshold=self.verifies=self.dropped=self.groups=None
         self.ticks=0
+
+    def has_sample(self, cid, now):
+        # B prints a heartbeat every second even when the reading is unchanged.
+        return (self.cid == cid and self.adc is not None and
+                self.wifi != 'DOWN' and now - self.last < 3)
+
+    def _sample(self, adc, threshold, groups=None):
+        # The firmware uses -1 for a failed conversion. Keep it distinct from 0.
+        if not (-1 <= adc <= 4095 and 0 < threshold < 4095):
+            self.adc = self.threshold = self.groups = None
+            return
+        self.adc = adc
+        self.device_threshold = self.threshold = threshold
+        if groups is not None:
+            self.groups = groups
+
     def feed(self,line):
         line=line.strip()
         if not line.startswith(('[B] ','[TEST-B] ','[BSTAT] ','[DEMO] ')):return False
+        now = time.monotonic()
+        if self.last and now - self.last >= 3:
+            # A heartbeat after a gap cannot by itself restore the old ADC.
+            self.start(self.cid)
+        self.last = now
         if line.startswith('[B] START '):
             self.start(0)
             self.device_threshold=None
@@ -31,15 +52,15 @@ class Witness:
             if t and 0<int(t[1])<4095:self.device_threshold=int(t[1])
             self.wifi=''
             self.firmware=''
-        if 'Wi-Fi lost' in line:self.wifi='DOWN'
+        if line.startswith('[B] Wi-Fi lost'):
+            self.start(0)
+            self.wifi='DOWN'
         if 'LINK UP' in line or line.startswith('[B] TX HB B '):self.wifi='UP'
-        self.last=time.monotonic()
         # No cross-command or previous-session reuse, even with B still attached.
         m=re.fullmatch(r'\[B\] id=(\d+) ADC=(-?\d+) T=(\d+) groups=(\d+)',line)
         if m and self.cid and int(m[1])==self.cid:
-            self.adc,self.threshold,self.groups=map(int,m.groups()[1:])
-            if 0<self.threshold<4095:self.device_threshold=self.threshold
-        m=re.fullmatch(r'\[BSTAT\] (LIVE|DEMO) (\d+) (\d+) (\d+) (\d+) (-?\d+) (\d+)',line)
+            self._sample(*map(int,m.groups()[1:]))
+        m=re.fullmatch(r'\[BSTAT\] (LIVE|DEMO) (\d+) (\d+) (\d+) ([01]) (-?\d+) (\d+)',line)
         if m:
             self.firmware=m[1]
             if 0<int(m[7])<4095 and (not self.cid or int(m[2])==self.cid):
@@ -47,7 +68,9 @@ class Witness:
             if self.cid and int(m[2])==self.cid:
                 self.verifies,self.dropped=int(m[3]),int(m[4])
                 if m[5]=='1':
-                    self.adc,self.threshold=int(m[6]),int(m[7])
+                    self._sample(int(m[6]),int(m[7]))
+                else:
+                    self.adc = self.threshold = self.groups = None
         if self.cid and line.startswith('[TEST-B] '):
             if 'INJECT ADC failure id='+str(self.cid)==line[line.find('INJECT'):]:self.adc=-1
             if re.search(r'DROP RESULT \d+ '+str(self.cid)+r' ',line):self.dropped=(self.dropped or 0)+1

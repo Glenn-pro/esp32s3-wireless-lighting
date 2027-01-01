@@ -128,8 +128,10 @@ class Console:
                 combo.configure(values=names)
                 if not var.get() and default in names:var.set(default)
             self.fault='' if names else '找不到 USB 序列埠，請檢查資料線。'
-        except (OSError,ImportError):
-            self.fault='無法列出序列埠，請確認使用 ESP-IDF Python。'
+        except ImportError:
+            self.fault='缺少 pySerial，請在 GUI 環境安裝 gui/requirements.txt。'
+        except OSError:
+            self.fault='無法列出序列埠，請檢查 USB 裝置與驅動程式。'
 
     def logs(self):
         try:
@@ -241,6 +243,8 @@ class Console:
                 if self.session.feed(line,time.monotonic()):
                     st=self.session.state
                     self.saved['C']=self.openkey['C']
+                    if st.b=='DOWN':
+                        self.b.start(0)
                     if self.trace_key==(st.boot,st.cid):
                         if not self.trace or self.trace[-1]!=st.phase:self.trace.append(st.phase)
                     elif self.trace_key and st.boot!=self.trace_key[0]:
@@ -419,12 +423,14 @@ class Console:
         t(45,356,'目標   '+(current.target if current else '—'),15)
         t(375,356,('SET   '+{'0':'未交付','1':'已交付','?':'未確認'}[tx]),14,MUTED,True,'e')
         b=self.b
-        local=bool(current and b.cid==current.cid and b.adc is not None and self.buart)
-        reported=bool(fresh and code in ('OK','MISMATCH'))
+        local=bool(current and self.buart and b.has_sample(current.cid,now))
+        offline=bool(self.buart and b.wifi=='DOWN')
+        reported=bool(fresh and not offline and code in ('OK','MISMATCH'))
         use_adc=b.adc if local else int(last.adc) if reported else None
         light=b.light if local else last.light if reported else 'UNKNOWN'
         origin='USB 旁聽' if local else '由 C 轉述' if reported else '等待紀錄' if self.buart else '未開旁聽'
-        if self.buart and b.firmware=='DEMO' and not (reported and not local):origin='測試版 · USB'
+        if local and b.firmware=='DEMO':origin='測試版 · USB'
+        if offline:origin='B 板 Wi-Fi 離線'
         t(765,207,origin,13,TEAL if local else MUTED,True,'e')
         state={'ON':'燈亮','OFF':'燈滅','UNKNOWN':'讀取失敗' if use_adc==-1 else '未確認'}[light]
         color=RED if use_adc==-1 else TEAL if light=='ON' else INK if light=='OFF' else MUTED
@@ -432,14 +438,14 @@ class Console:
         t(765,258,'ADC  '+(str(use_adc) if use_adc!=None and use_adc>=0 else '—'),21,INK,True,'e',True)
         self.box(435,299,330,7,'#e3ecef',3)
         if use_adc and use_adc>0:self.box(435,299,330*use_adc/4095,7,TEAL,3)
-        from_board=bool(self.buart and b.device_threshold)
+        from_board=bool(live_b and b.device_threshold)
         threshold=b.device_threshold if from_board else self.threshold
         p=435+330*threshold/4095
         self.line(p,292,p,313,AMBER,2)
         t(435,329,('B 板門檻 ' if from_board else '參考門檻 ')+str(threshold),13,MUTED)
         t(765,329,'0 – 4095',13,MUTED,False,'e',True)
-        v=b.verifies if current and b.cid==ident else None
-        d=b.dropped if current and b.cid==ident else None
+        v=b.verifies if live_b and current and b.cid==ident else None
+        d=b.dropped if live_b and current and b.cid==ident else None
         foot=f'收到 VERIFY × {v}     測試丟棄 × {d}' if v is not None else 'B 串口僅供讀取，不接手控制' if self.buart else '選 B 的埠並按旁聽，可獨立看量測'
         if code=='READY_TIMEOUT' and d:foot=f'B 已略過 READY × {d}   ·   未量測'
         if code=='DONE_TIMEOUT':foot='C 未確認 DONE，尚未請求量測'
@@ -495,8 +501,7 @@ class Console:
         t(818,740,('虛線為 B 板門檻 ' if from_board else '虛線為參考門檻 ')+str(threshold),12,MUTED)
         t(1155,740,'舊 → 新',12,MUTED,False,'e')
         warn=self.fault or self.afault or self.bfault or (s.notice if s else '')
-        bstate='未旁聽' if not self.buart else ('USB 正常' if live_b else '等待 B 紀錄')
-        if live_b and self.b.wifi=='DOWN':bstate='B 回報 Wi-Fi 離線'
+        if not warn and offline:warn='B 板回報 Wi-Fi 離線，請確認重新連線後再量測。'
         t(27,786,warn or '按住 BOOT 後送命令     ｜     ③ B＋OFF　　④ A＋ON　　⑤ B＋ON　　⑥ A＋OFF     ｜     放開後下筆正常',14,RED if warn else MUTED,True)
         self.button('logs',1052,768,122,35,'#dcece9',TEAL,'#c7e7df',True,14)
 

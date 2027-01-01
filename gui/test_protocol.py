@@ -119,6 +119,30 @@ class Check(unittest.TestCase):
         self.s.feed("STATE 2 8 26 OK UP UP OFF 674 1",3)
         self.assertEqual(self.s.history[0].result,"INCONSISTENT")
 
+    def test_recorded_outcomes(self):
+        # Reconstruct terminal STATE frames from the bench table. Each clip
+        # is independent, so command IDs need not increase between clips.
+        table = Path(__file__).resolve().parents[1] / "data" / "commands.csv"
+        with table.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 8)
+        for row in rows:
+            with self.subTest(command=row["id"]):
+                cid, elapsed = int(row["id"]), int(row["elapsed_ms"])
+                session = Session(self.base / f"{cid}.txt", self.j)
+                session.feed("STATE 1 1 0 IDLE UP UP UNKNOWN NA 0", 0)
+                session.feed("STATE 1 2 0 IDLE UP UP UNKNOWN NA 0", 2.1)
+                session.floor = cid - 1
+                self.assertTrue(session.request(row["target"], 2.2, self.tx))
+                phase = row["gateway_result"]
+                light, adc = row["gateway_light"], row["gateway_adc"]
+                sent = "0" if phase == "READY_TIMEOUT" else "1"
+                wire = f"STATE 1 3 {cid} {phase} UP UP {light} {adc} {sent}"
+                self.assertTrue(session.feed(wire, 2.2 + elapsed / 1000))
+                result = session.history[0]
+                self.assertEqual((result.cid, result.result, result.light, result.adc,
+                                  result.sent, result.ms), (cid, phase, light, adc, sent, elapsed))
+
 
 if __name__=="__main__":
     unittest.main()
