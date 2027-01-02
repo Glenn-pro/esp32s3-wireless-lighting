@@ -1,33 +1,37 @@
-# ESP32-S3 無線照明與故障診斷
+# 用三塊 ESP32-S3 做無線燈控
 
-**嵌入式 C · ESP-IDF · FreeRTOS · Wi-Fi / UDP · Python**  
-[**觀看六段實機展示**](https://www.youtube.com/watch?v=4b6NON8ZEXY) · [韌體原始碼](firmware) · [接線圖](docs/wiring.pdf) · [English](README.md)
+[看實機影片](https://www.youtube.com/watch?v=4b6NON8ZEXY) · [接線圖](docs/wiring.pdf) · [English](README.md)
 
-我用三塊 ESP32-S3 分別負責無線通訊、LED 控制和光照量測。按下開燈後，獨立的感測板會確認燈是否真的亮了。Python 控制台用同一個命令編號串起三塊板子的紀錄，方便定位故障。
+在電腦上按「開燈」，板子把 GPIO 拉高，再回傳執行成功。可是就算我把 LED 拔掉，電腦收到的回覆還是一樣。那我要怎麼知道燈真的有亮？
 
-> **同一筆指令收到兩次，GPIO 只寫入一次。** 我讓燈控板刻意略過第 334 筆指令的第一次回覆。閘道重送後，燈控板辨識出重複指令，只補回確認。[序列埠紀錄](docs/a-334.png)顯示累計寫入次數維持在 **139**。[查看 C 程式的判斷條件](firmware/A_Lamp_Keys/main/lamp.c#L44-L61)
+所以我們在 LED 旁邊放了一顆光敏電阻，另外用一塊板子量亮度。這是我在中央大學修嵌入式系統設計時做的期末專題。三塊板子都用 ESP-IDF 和 FreeRTOS，韌體用 C 寫。
 
-[![三塊 ESP32-S3、光敏電阻、LCD 和 Python 控制台，點圖觀看實機展示](docs/bench.jpg)](https://www.youtube.com/watch?v=4b6NON8ZEXY)
+我在電腦上用 Python 寫了個[控制介面](gui/lighting_gui.py)，透過 UART 把指令送到 [C 板](firmware/C_Gateway/main/gateway.c)。C 板再用 Wi-Fi 跟另外兩塊板子通訊。[A 板](firmware/A_Lamp_Keys/main/lamp.c)負責開關燈，[B 板](firmware/B_Sensor_Keys/main/main.c)負責量亮度。
 
-## 燈沒亮，還是量測結果沒送到？
+[![實機接線，紙箱裡放的是 LED 和光敏電阻，右邊是 Python 控制台](docs/bench.jpg)](https://www.youtube.com/watch?v=4b6NON8ZEXY)
 
-| 實機測試 | 控制台如何判斷 |
-| --- | --- |
-| 遮住感測器再開燈 | **MISMATCH** · 收到 ADC 1341，低於門檻 1470，判定亮度與指令不符。 |
-| 讓感測板略過量測回覆 | **RESULT_TIMEOUT** · [感測板量到 1669](docs/b-319.png)，[控制台保留空值](docs/gui-319.png)，避免誤判為關燈。 |
-| 只略過燈控板第一次回覆 | **OK** · 重送後收到確認，感測板量到 ADC 1260，確認燈已關閉。 |
+## 明明燈就亮了，怎麼還是顯示關燈？
 
-[八筆實測數據](data/commands.csv) · [六段影片與操作步驟](docs/DEMOS.md) · [通訊時序與感測校正](docs/hardware.zh-TW.md)
+一開始測的時候，開燈量到的 ADC 是 1707、1717，程式裡的門檻卻設在 1753。難怪兩次都被判成暗的。
 
-## 從程式碼看系統設計
+我把關燈時量到的最高值 1232，跟開燈時的最低值 1707 取中間值，四捨五入後把門檻改成 1470，重新編譯、燒錄 B 板。再測一次，開燈 1690、關燈 1218，這次就都判對了。
 
-- **[閘道板](firmware/C_Gateway/main/gateway.c)**　用狀態機管理 UDP 通訊、心跳和逾時，每個階段最多重送一次。
-- **[燈控板](firmware/A_Lamp_Keys/main/lamp.c)**　比對連線代號、指令編號和目標燈態，決定是否寫入 GPIO18。
-- **[感測板](firmware/B_Sensor_Keys/main/main.c)**　用 FreeRTOS 任務處理量測，平均十筆 ADC 讀值，透過 SPI 更新螢幕。
-- **[Python 控制台](gui/lighting_gui.py)**　透過 UART 送出指令，保存歷史紀錄供除錯。
+如果你在舊畫面上看到 1753，那是當時 GUI 的參考線。真正判斷亮暗的地方在 B 板的 [sense.c](firmware/B_Sensor_Keys/main/sense.c)。換個位置，環境光就可能不一樣，所以我也把[當時怎麼校正](docs/BENCH.md#校正光敏電阻)記了下來。
 
-在電腦上執行 `python tools/test_host.py`，可重跑 15 筆模擬指令與 9 個逾時邊界案例。[測試環境](docs/TESTING.md#中文說明) · [安裝與燒錄](docs/SETUP.md)
+## 指令送了兩次，怎麼知道 GPIO 只寫了一次？
 
----
+影片最後一段，我們按住 A 板的 BOOT，讓它關燈後故意不回第一次確認。C 板等了大約一秒，透過 UDP 把同一筆指令再送一次。
 
-中央大學嵌入式系統設計期末專題。這個版本以[小組共用程式](https://github.com/Hungbao1121/esp32s3-lighting-lab/tree/d6e79639714bd8c4ef2aa71bfe0ae9afaf92a71f)為基礎，補上雙語導覽、實測資料與自動化測試。實驗透過按鍵模擬回覆遺失。
+```text
+[A] APPLY  last_id=334 GPIO18=OFF writes=139 rx_ms=7308367
+[A] RESEND last_id=334 GPIO18=OFF writes=139 rx_ms=7309377
+```
+
+[序列埠紀錄](docs/a-334.png)裡的 `writes` 是 GPIO 的累計寫入次數。這次關燈後是 139，重送後還是 139。A 板[比對連線代號、指令編號和燈態](firmware/A_Lamp_Keys/main/lamp.c#L44-L61)，認出是剛處理過的指令，就只補回確認。
+
+## 想自己跑看看
+
+- 手邊有板子的話，可以照著[接線與燒錄步驟](docs/SETUP.md)做，再看[六段實機影片](docs/DEMOS.md)裡怎麼操作。
+- 沒有板子也可以在專案根目錄跑 `python tools/test_host.py`。[電腦端測試](docs/TESTING.md#中文說明)會模擬重送和逾時，也會拿[八筆實測資料](data/commands.csv)核對 GUI 顯示的結果。
+
+這份程式從[小組的期末專題](https://github.com/Hungbao1121/esp32s3-lighting-lab/tree/d6e79639714bd8c4ef2aa71bfe0ae9afaf92a71f)整理而來。影片是當時的實機展示。公開版改成在本機產生 Wi-Fi 設定後，我跑過電腦端測試，還沒用這份設定重新燒錄三塊板子。

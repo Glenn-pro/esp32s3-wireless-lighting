@@ -1,33 +1,35 @@
-# ESP32-S3 wireless lighting & fault detection
+# Wireless lighting with three ESP32-S3 boards
 
-**Embedded C · ESP-IDF · FreeRTOS · Wi-Fi / UDP · Python**  
-[**Watch six hardware demos**](https://www.youtube.com/watch?v=4b6NON8ZEXY) · [Firmware](firmware) · [Wiring](docs/wiring.pdf) · [繁體中文](README.zh-TW.md)
+[Watch the demo](https://www.youtube.com/watch?v=4b6NON8ZEXY) · [Wiring diagram](docs/wiring.pdf) · [繁體中文](README.zh-TW.md)
 
-I built a three-board system that switches an LED over Wi-Fi and checks the light with an independent sensor. A Python console ties the command, GPIO action and sensor reading together by ID.
+If I unplugged the LED and clicked the ON button in the app, the board could still set its GPIO pin high and send back a success message. How would I know whether the light actually came on?
 
-> **Two deliveries, one GPIO write.** I suppressed the first acknowledgement for command 334. The gateway retried, and the lamp replied without switching again. The [serial trace](docs/a-334.png) shows the write counter holding at **139** on retry. [See the C logic](firmware/A_Lamp_Keys/main/lamp.c#L44-L61).
+That's why we put a light sensor next to the LED. In this project for my embedded systems class at NCU, we used three ESP32-S3 boards and wrote the firmware in C using ESP-IDF and FreeRTOS. One board talks to a [Python app](gui/lighting_gui.py) over UART. It sends commands over Wi-Fi to the [lamp](firmware/A_Lamp_Keys/main/lamp.c) and gets a separate reading from the [sensor](firmware/B_Sensor_Keys/main/main.c).
 
-[![Three ESP32-S3 boards, light sensor, LCD and Python console on the test bench. Click to watch the demo.](docs/bench.jpg)](https://www.youtube.com/watch?v=4b6NON8ZEXY)
+[![Our setup with the LED and light sensor inside a cardboard box, next to the laptop running the Python app](docs/bench.jpg)](https://www.youtube.com/watch?v=4b6NON8ZEXY)
 
-## Was the light off, or was the reading missing?
+## The LED was on, but the sensor reported OFF
 
-| Hardware test | What the console reported |
-| --- | --- |
-| Cover the sensor and request ON | **MISMATCH** · ADC 1341 fell below the 1470 threshold. The sensor reported darkness. |
-| Withhold the sensor reply | **RESULT_TIMEOUT** · The [sensor measured 1669](docs/b-319.png) but the [console showed no value](docs/gui-319.png). |
-| Withhold only the first lamp reply | **OK** · The retry recovered the acknowledgement. The sensor confirmed OFF with ADC 1260. |
+During setup I got ADC readings of 1707 and 1717 with the light on. Our threshold was 1753, so both readings counted as dark.
 
-[All eight commands](data/commands.csv) · [Six experiments and protocol diagram](docs/hardware.md) · [Bench photos and logs](docs/BENCH.md)
+The highest reading with the light off was 1232. I took the midpoint between that and 1707, set the threshold to 1470 and flashed the sensor board again. This time it read 1690 for ON and 1218 for OFF.
 
-## Inside the firmware
+If you spot 1753 in the old GUI, that's the reference line we had on screen at the time. The actual decision happens in [sense.c](firmware/B_Sensor_Keys/main/sense.c). I kept the [calibration notes](docs/BENCH.md#校正光敏電阻) because even moving the sensor can change the readings.
 
-- **[Gateway](firmware/C_Gateway/main/gateway.c)** runs the UDP state machine, checks heartbeats and retries each stage at most once.
-- **[Lamp](firmware/A_Lamp_Keys/main/lamp.c)** checks the session, command ID and target before driving GPIO18.
-- **[Sensor](firmware/B_Sensor_Keys/main/main.c)** uses FreeRTOS tasks to average ten ADC readings and update an SPI display.
-- **[Python console](gui/lighting_gui.py)** controls the gateway over UART and records command history for debugging.
+## What if the reply gets lost?
 
-Run `python tools/test_host.py` to check the controllers without boards, including 15 simulated commands and nine deadline cases. [Test setup](docs/TESTING.md) · [Flash the boards](docs/hardware.md#run-on-hardware)
+In the last demo we held down BOOT on the lamp board to skip its first reply. The [gateway](firmware/C_Gateway/main/gateway.c) waited about a second and sent the same UDP command again.
 
----
+```text
+[A] APPLY  last_id=334 GPIO18=OFF writes=139 rx_ms=7308367
+[A] RESEND last_id=334 GPIO18=OFF writes=139 rx_ms=7309377
+```
 
-Embedded Systems Design, National Central University, Taiwan. This edition builds on the [team project](https://github.com/Hungbao1121/esp32s3-lighting-lab/tree/d6e79639714bd8c4ef2aa71bfe0ae9afaf92a71f) with bilingual guides, recorded data and repeatable tests. Missing replies were injected deliberately.
+Look at `writes` in the [serial log](docs/a-334.png). It stays at 139. The lamp [recognizes the same command](firmware/A_Lamp_Keys/main/lamp.c#L44-L61) in the current session and sends the acknowledgement again without touching GPIO18.
+
+## Trying it out
+
+- If you have three boards, [build and flash the firmware](docs/hardware.md#run-on-hardware). The [six demo clips](docs/hardware.md#six-hardware-experiments) show what to expect.
+- To try it on a laptop, run `python tools/test_host.py` from the project root. The [host tests](docs/TESTING.md) simulate retries and timeouts and check the GUI against [eight recorded commands](data/commands.csv).
+
+This repo grew out of our [team project](https://github.com/Hungbao1121/esp32s3-lighting-lab/tree/d6e79639714bd8c4ef2aa71bfe0ae9afaf92a71f). The video shows the original setup. I've run the host tests here but haven't reflashed the boards with the new local Wi-Fi configuration.
